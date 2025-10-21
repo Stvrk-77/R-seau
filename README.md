@@ -14,11 +14,11 @@ Le but : Rendre accessible ce service à son binôme via le LAN de l'école
 
 ### Indices
 
-- Réfléchir au **mode réseau VirtualBox** : lequel permet que d’autres machines voient la VM ? 
-- Si le mode NAT ne suffit pas, que faut-il faire ?  
+- Réfléchir au **mode réseau VirtualBox** : lequel permet que d’autres machines voient la VM ?
+- Si le mode NAT ne suffit pas, que faut-il faire ?
 - Qu’est-ce qu’un “port” et comment le rediriger ?
 - Sur la machine hôte (Windows/macOS/Linux), il y a une interface “physique” : comment s’assurer que la VM y est visible ?
-- Comment tester si le service est bien accessible (outil : navigateur, curl, ping, nmap ?)  
+- Comment tester si le service est bien accessible (outil : navigateur, curl, ping, nmap ?)
 - Comment vérifier si la connexion arrive dans la VM (log serveur, netstat, ss ?)
 
 ### Résultat attendu
@@ -47,46 +47,92 @@ Serving HTTP on 0.0.0.0 port 8000 (http://0.0.0.0:8000/) ...
 10.33.72.59 - - [21/Oct/2025 10:11:50] "GET / HTTP/1.1" 200 -
 10.33.72.155 - - [21/Oct/2025 10:14:45] "GET / HTTP/1.1" 200 -
 
-## 🧩 Phase 2 — Ajouter un pare-feu / routeur Linux en frontal
+# 🧩 Phase 2 — Résultats obtenus (Rocky Linux)
 
-### Nouvelle architecture
+## 🖥️ Environnement
+
+- Machine hôte : Windows (IP LAN : `10.33.72.155`)
+- VM Firewall : Rocky Linux 9  
+  - `enp0s3` → NAT (réseau externe)  
+  - `enp0s8` → Réseau interne “intnet”
+- VM Serveur Web : Rocky Linux 9  
+  - `enp0s3` → Réseau interne “intnet”
+
+---
+
+## 🔹 Vérification des interfaces sur la VM Firewall
 
 ```bash
-[Machine hôte] → [VM Firewall/Routeur] → [VM Serveur web]
+[Stark@localhost ~]$ ip a
+2: enp0s3: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500
+    inet 10.0.2.15/24 brd 10.0.2.255 scope global dynamic enp0s3
+3: enp0s8: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500
+    inet 192.168.100.1/24 brd 192.168.100.255 scope global enp0s8
 ```
 
-### Indices
+### Activation du routage IP
+[Stark@localhost ~]$ sudo nano /etc/sysctl.conf
+# → décommenter ou ajouter :
+net.ipv4.ip_forward=1
 
-- Comment faire pour que le trafic puisse passer du réseau “externe” vers le réseau “interne” ?  
-- Comment une machine peut-elle filtrer des paquets selon leur destination ou protocole ?  
-- Comment un pare-feu peut “enregistrer” les connexions (logs) ?  
-- Comment vérifier que les logs montrent bien les connexions entrantes ?  
-- Que faut-il changer dans VirtualBox pour que le serveur web reste accessible via le firewall ?
+[Stark@localhost ~]$ sudo sysctl -p
+net.ipv4.ip_forward = 1
 
-### Résultat attendu
 
-- Le site reste accessible depuis l’extérieur, **mais** le trafic passe désormais par la VM Firewall.  
-- Le firewall **log** les connexions entrantes et peut bloquer certaines tentatives (par exemple ping ou SSH).  
 
-## 🧩 Phase 3 — Analyse & durcissement
+### Configuration NAT et redirection du port 8080
 
-### Indices
-- Comment savoir si le firewall bloque ou autorise une requête ?  
-- Comment prouver que la connexion passe par la VM Firewall ?  
-- Comment autoriser seulement HTTP/HTTPS mais pas SSH ?  
-- Quelles commandes permettent de visualiser les compteurs de paquets ou les logs ?  
-- Comment tester un pare-feu (scan de ports, ping, curl, etc.) ?  
+[Stark@localhost ~]$ sudo iptables -t nat -A POSTROUTING -o enp0s3 -j MASQUERADE
+[Stark@localhost ~]$ sudo iptables -t nat -A PREROUTING -i enp0s3 -p tcp --dport 8080 -j DNAT --to-destination 192.168.100.2:8080
+[Stark@localhost ~]$ sudo iptables -A FORWARD -p tcp -d 192.168.100.2 --dport 8080 -j ACCEPT
 
-## 🧩 Phase 4 — Observation et rapport (BONUS)
-Chaque binôme doit :
-- faire un schéma de son architecture (interfaces, IPs, modes réseau) ;  
-- indiquer les ports ouverts et leur fonction ;  
-- expliquer comment ils ont testé la connectivité ;  
-- montrer un extrait de log prouvant le passage du flux via le firewall ;  
-- proposer **au moins une règle de sécurité** ajoutée à la configuration (ex. blocage ping ou SSH).
 
-## ✅ Résultat final attendu
-Un mini-système fonctionnel et observable :  
-- Hebergement d'un service réel,  
-- Service accessible à d’autres,  
-- Protection du service et log du trafic **en n’utilisant que du Linux et VirtualBox**.
+###  Vérification des règles
+
+[Stark@localhost ~]$ sudo iptables -t nat -L -n -v
+Chain PREROUTING (policy ACCEPT)
+pkts bytes target     prot opt in     out     source               destination
+  10   600 DNAT       tcp  --  enp0s3 *       0.0.0.0/0            0.0.0.0/0   tcp dpt:8080 to:192.168.100.2:8080
+
+Chain POSTROUTING (policy ACCEPT)
+pkts bytes target     prot opt in     out     source               destination
+   0     0 MASQUERADE  all  --  *      enp0s3  0.0.0.0/0            0.0.0.0/0
+
+
+
+### Sur la VM Serveur Web
+
+[Stark@WebServer ~]$ ip a
+2: enp0s3: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500
+    inet 192.168.100.2/24 brd 192.168.100.255 scope global enp0s3
+
+[Stark@WebServer ~]$ python3 -m http.server 8080 --bind 0.0.0.0
+Serving HTTP on 0.0.0.0 port 8080 ...
+
+
+
+PS C:\Users\rodne> curl http://localhost:8080
+<!DOCTYPE html>
+<html>
+<head><title>Index of /</title></head>
+<body><h1>Index of /</h1><hr></body>
+</html>
+
+
+###  Ajout de logs et filtrage sur le Firewall
+
+Activation du log :
+
+[Stark@localhost ~]$ sudo iptables -A FORWARD -p tcp --dport 8080 -j LOG --log-prefix "HTTP_CONNEXION: "
+
+
+### Blocage du ping et du SSH :
+
+[Stark@localhost ~]$ sudo iptables -A INPUT -p icmp -j DROP
+[Stark@localhost ~]$ sudo iptables -A INPUT -p tcp --dport 22 -j DROP
+
+
+Observation des journaux :
+
+[Stark@localhost ~]$ sudo tail -f /var/log/messages
+Oct 21 17:35:44 localhost kernel: HTTP_CONNEXION: IN=enp0s3 OUT=enp0s8
