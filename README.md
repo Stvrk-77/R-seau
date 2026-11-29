@@ -1,3 +1,18 @@
+# Laboratoire réseau Linux · NAT et pare-feu
+
+TP sur Rocky Linux autour de l’accès à un service web derrière une VM pare-feu. La documentation décrit le routage entre les interfaces, la redirection d’un port et le contrôle des flux vers le serveur.
+
+## Ce que le TP couvre
+
+- Identifier les interfaces et configurer l’adressage du réseau de test.
+- Activer le routage IPv4 et mettre en place la traduction d’adresses et la redirection de TCP 8080.
+- Valider l’accès au service web, filtrer ICMP et SSH, puis examiner les journaux.
+
+Le compte rendu du TP suit cette synthèse.
+
+<details>
+<summary>Compte rendu du TP</summary>
+
 # 🧠 TP Réseau — Accès externe & firewall Linux
 
 ## 🎯 Objectifs
@@ -136,3 +151,5 @@ Observation des journaux :
 
 [Stark@localhost ~]$ sudo tail -f /var/log/messages
 Oct 21 17:35:44 localhost kernel: HTTP_CONNEXION: IN=enp0s3 OUT=enp0s8
+
+</details>
